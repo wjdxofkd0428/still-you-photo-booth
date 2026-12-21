@@ -452,8 +452,13 @@
   <footer><b>STILL, YOU</b> · 오늘도, 그리고 여전히.</footer>
 </div>
 
+<!-- Camera-only input: capture makes the phone camera open directly
+     instead of the gallery. JS re-arms capture="user"/"environment"
+     (per the chosen camera direction) right before every click. -->
 <input type="file" id="fileCapture" accept="image/*" capture="user" class="visually-hidden" aria-hidden="true" tabindex="-1" />
+<!-- Album input: deliberately no capture, so the gallery opens. -->
 <input type="file" id="fileAlbum" accept="image/*" multiple class="visually-hidden" aria-hidden="true" tabindex="-1" />
+<!-- Shared replace input: capture is added for retakes, removed for album swaps. -->
 <input type="file" id="fileReplace" accept="image/*" class="visually-hidden" aria-hidden="true" tabindex="-1" />
 <script>
 (function(){
@@ -555,7 +560,7 @@ segWire("segCuts",function(v){
 segWire("segInterval",function(v){state.interval=parseInt(v,10);});
 segWire("segFacing",function(v){
   state.facing=v;
-  els.fileCapture.setAttribute("capture", v==="user"?"user":"environment");
+  armCameraInput(els.fileCapture);
   els.video.classList.toggle("mirror", v==="user" && !!state.stream);
   if(state.stream && !state.shooting){ startCamera(false).then(function(ok){ if(!ok) cameraFallback(state.lastCameraError); }); }
 });
@@ -616,8 +621,7 @@ function renderSlots(){
         bSwap.addEventListener("click",function(e){
           e.stopPropagation();
           state.replaceIndex=idx; state.replaceMode="album";
-          els.fileReplace.removeAttribute("capture");
-          els.fileReplace.value=""; els.fileReplace.click();
+          openAlbumInput(els.fileReplace);
         });
         actions.appendChild(bRetake); actions.appendChild(bSwap);
         slot.appendChild(actions);
@@ -789,9 +793,30 @@ function handleFiles(files,replaceIndex,source){
     renderAll();
   });
 }
+/* Camera vs gallery is decided by the capture attribute alone, so it is
+   (re)asserted immediately before every click, inside the same tap:
+   capture="user"/"environment" per the chosen direction opens the phone
+   camera directly; no capture opens the gallery. Some Android browsers
+   and WebViews fall back to the gallery if capture is missing or stale
+   at click time, which is why this is never left to the initial markup. */
+function armCameraInput(input){
+  input.setAttribute("accept","image/*");
+  input.setAttribute("capture", state.facing==="environment" ? "environment" : "user");
+}
+function openCameraInput(input){
+  armCameraInput(input);
+  input.value="";
+  input.click();
+}
+function openAlbumInput(input){
+  input.setAttribute("accept","image/*");
+  input.removeAttribute("capture");
+  input.value="";
+  input.click();
+}
 els.btnAlbum.addEventListener("click",function(){
   els.btnAlbum.classList.remove("attention");
-  els.fileAlbum.value=""; els.fileAlbum.click();
+  openAlbumInput(els.fileAlbum);
 });
 els.fileAlbum.addEventListener("change",function(){handleFiles(els.fileAlbum.files,-1,"album");});
 els.btnCaptureOne.addEventListener("click",function(){
@@ -806,7 +831,9 @@ els.btnCaptureOne.addEventListener("click",function(){
     setStatus("이미 "+state.cuts+"컷이 다 찼어요. 한 컷만 바꾸려면 사진 아래 다시 찍기를 눌러주세요.");
     return;
   }
-  els.fileCapture.value=""; els.fileCapture.click();
+  /* One-by-one shooting must open the camera, never the gallery:
+     arm capture for the chosen direction right before clicking. */
+  openCameraInput(els.fileCapture);
 });
 els.fileCapture.addEventListener("change",function(){
   var done=handleFiles(els.fileCapture.files,-1,"capture");
@@ -1144,9 +1171,9 @@ function openNativeCapture(prefix){
   renderAll();
   setStatus((prefix?prefix+"\n":"")+(state.photos.length+1)+"번째 컷을 찍어주세요. 포즈 미션: "+POSES[state.poseIndex].name+
     "\n찍고 돌아오면 다음 컷 카메라가 자동으로 열려요. 카메라가 안 열리면 아래 \u2018다음 컷 바로 찍기\u2019를 눌러주세요.");
-  els.fileCapture.setAttribute("capture", state.facing==="user"?"user":"environment");
-  els.fileCapture.value="";
-  els.fileCapture.click();
+  /* Every auto-chain reopen re-arms capture, so each cut opens the
+     camera again instead of dropping into the gallery. */
+  openCameraInput(els.fileCapture);
 }
 function startNativeChain(reason){
   state.nativeChain=true;
@@ -1253,8 +1280,7 @@ function retakeSlot(idx){
     });
   }else{
     state.replaceIndex=idx; state.replaceMode="capture";
-    els.fileReplace.setAttribute("capture", state.facing==="user"?"user":"environment");
-    els.fileReplace.value=""; els.fileReplace.click();
+    openCameraInput(els.fileReplace);
   }
 }
 
@@ -1899,6 +1925,7 @@ function renderAll(){
 }
 renderGuide();
 drawPose(false);
+armCameraInput(els.fileCapture);
 document.body.setAttribute("data-filter",state.filter);
 renderAll();
 (function(){
