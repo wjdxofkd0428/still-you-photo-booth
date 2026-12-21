@@ -187,7 +187,7 @@
   footer{text-align:center;color:#7c8672;font-size:13px;margin-top:28px;line-height:1.7}
   footer b{color:var(--ink);letter-spacing:.04em}
   /* filter applies only to the chosen photos in the decorate step, never to shooting/picking */
-  body[data-filter="bw"] .order-item img{filter:grayscale(1) contrast(1.12) brightness(1.03)}
+  body[data-filter="bw"] .order-item img{filter:grayscale(1) sepia(.34) contrast(1.07) brightness(1.02);border:3px solid #14100d;border-radius:10px}
   .filter-box{border:1.5px solid var(--gold);background:linear-gradient(160deg,#fffaf0,#f7ecd2);
     border-radius:16px;padding:16px;margin-bottom:20px}
   .filter-box>span{display:block;font-size:15.5px;font-weight:900;margin-bottom:5px}
@@ -406,10 +406,10 @@
         <div class="filter-box">
           <span id="labelFilter">필터 · 고른 사진에 적용</span>
           <p class="filter-desc">찍을 때는 컬러 그대로예요. 고른 4장 전체에 여기서 필터를 입혀요.
-          원본 사진은 그대로라 언제든 컬러로 되돌릴 수 있어요.</p>
+          흑백은 따뜻한 세피아 톤에 필름 그레인과 검은 테두리가 입혀져요. 원본 사진은 그대로라 언제든 컬러로 되돌릴 수 있어요.</p>
           <div class="filter-seg" id="filterChips" role="group" aria-labelledby="labelFilter">
             <button type="button" data-value="color" aria-pressed="true"><span class="sw" style="background:linear-gradient(90deg,#b23a42,#c9a45c 35%,#2c5a44 70%,#35586e)"></span>컬러<small>원래 색 그대로</small></button>
-            <button type="button" data-value="bw" aria-pressed="false"><span class="sw" style="background:linear-gradient(90deg,#111111,#777777 45%,#eeeeee)"></span>흑백<small>필름 사진 느낌으로 변환</small></button>
+            <button type="button" data-value="bw" aria-pressed="false"><span class="sw" style="background:linear-gradient(90deg,#171310,#6f6257 45%,#e9e2d4)"></span>흑백<small>세피아 필름 · 그레인과 검은 테두리</small></button>
           </div>
         </div>
         <div class="dec-field">
@@ -1272,41 +1272,86 @@ function selectedPhotos(){
     return state.photos.filter(function(p){return p.id===id;})[0];
   }).filter(Boolean);
 }
-/* Film black-and-white, applied at render time to the chosen photos only.
-   Soft S-curve tonality, lifted blacks, gentle vignette and fine deterministic
-   grain, so preview / PNG / hi-res PNG / GIF all match and color can return. */
+/* Warm sepia film black-and-white, matched to the reference photobooth
+   prints: cream highlights, warm brown-grey midtones, deep warm blacks,
+   strong fine grain, soft vignette and a black film edge with rounded
+   inner corners on each photo. Applied at render time to the chosen
+   photos only, so preview / PNG / hi-res PNG / GIF all match and the
+   originals stay in color. */
+var BW_LUT=(function(){
+  var stops=[[0,14,11,9],[0.12,32,27,23],[0.30,82,72,63],[0.50,134,122,112],
+             [0.70,184,174,164],[0.85,214,211,205],[1,241,235,226]];
+  var lut=[],i,j;
+  for(i=0;i<256;i++){
+    var t=i/255;
+    for(j=0;j<stops.length-2&&t>stops[j+1][0];j++);
+    var a=stops[j],b=stops[j+1],f=(t-a[0])/((b[0]-a[0])||1);
+    f=f<0?0:(f>1?1:f);
+    lut.push([Math.round(a[1]+(b[1]-a[1])*f),
+              Math.round(a[2]+(b[2]-a[2])*f),
+              Math.round(a[3]+(b[3]-a[3])*f)]);
+  }
+  return lut;
+})();
+function bwHash(gx,gy,seed){
+  var n=(gx*374761393+gy*668265263+seed*1442695041)|0;
+  n=Math.imul(n^(n>>>13),1274126177);
+  return ((n^(n>>>16))>>>0)/4294967295-0.5;
+}
 function filmBWCanvas(source,logicalW,logicalH,seed){
   var w=source.width,h=source.height;
   var ctx=source.getContext("2d");
   var data=ctx.getImageData(0,0,w,h),d=data.data;
-  var grainCell=1.7;
   for(var py=0;py<h;py++){
     var ny=(py/(h-1||1))*2-1;
-    var ry=(py/h)*logicalH;
-    var gy=Math.floor(ry/grainCell);
+    var ly=(py/h)*logicalH;
+    var gy1=Math.floor(ly/1.05), gy2=Math.floor(ly/0.55);
     for(var px=0;px<w;px++){
       var i=(py*w+px)*4;
-      var lum=(0.32*d[i]+0.56*d[i+1]+0.12*d[i+2])/255;
+      /* skin-friendly luminance, slight exposure lift */
+      var lum=(0.34*d[i]+0.52*d[i+1]+0.14*d[i+2])/255;
+      lum=Math.min(1,lum*1.06+0.015);
       var smooth=lum*lum*(3-2*lum);
-      var tone=lum*0.62+smooth*0.38;      /* soft contrast, gentle rolloff */
-      tone=0.035+tone*0.93;               /* lifted blacks, soft whites */
+      var tone=lum*0.55+smooth*0.45;          /* contrast with soft rolloff */
+      tone=0.045+tone*0.90;                   /* deep warm blacks, lifted mids */
+      if(tone>0.78) tone=0.78+(tone-0.78)*0.72; /* highlights roll off to cream */
       var nx=(px/(w-1||1))*2-1;
-      var dist2=nx*nx+ny*ny;
-      var vig=1-0.20*Math.max(0,dist2-0.35)/1.65;
-      tone*=vig;
-      var gx=Math.floor(((px/w)*logicalW)/grainCell);
-      var hash=Math.sin(gx*12.9898+gy*78.233+seed*37.719)*43758.5453;
-      var noise=(hash-Math.floor(hash))-0.5;
-      var midWeight=1-Math.abs(tone-0.5)*1.1;
-      tone+=noise*0.055*Math.max(0.25,midWeight);
-      var g=tone*255;
-      g=g<0?0:(g>255?255:g);
-      d[i]=d[i+1]=d[i+2]=g;
+      var edge=Math.max(0,(nx*nx+ny*ny-0.5)/1.5);
+      tone*=1-0.30*Math.pow(edge,1.4);        /* vignette into the black edge */
+      var lx=(px/w)*logicalW;
+      var grain=bwHash(Math.floor(lx/1.05),gy1,seed)*0.13
+               +bwHash(Math.floor(lx/0.55),gy2,seed+9)*0.06;
+      var weight=0.45+0.75*Math.sqrt(Math.max(0,tone*(1-tone)));
+      tone+=grain*weight;                     /* strong film grain, two scales */
+      var idx=Math.round(tone*255);
+      idx=idx<0?0:(idx>255?255:idx);
+      var c=BW_LUT[idx];
+      d[i]=c[0]; d[i+1]=c[1]; d[i+2]=c[2];
     }
   }
   ctx.putImageData(data,0,0);
   return source;
 }
+/* black film edge around one photo, rounded inner window, soft falloff */
+function drawFilmEdge(ctx,x,y,w,h){
+  var border=Math.max(5,w*0.028), radius=Math.max(8,w*0.045);
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(x,y,w,h);
+  addRoundRectPath(ctx,x+border,y+border,w-border*2,h-border*2,radius);
+  ctx.fillStyle="#100d0a";
+  ctx.fill("evenodd");
+  var soft=[[border*1.15,0.26],[border*0.6,0.34],[2,0.45]];
+  for(var i=0;i<soft.length;i++){
+    ctx.beginPath();
+    addRoundRectPath(ctx,x+border,y+border,w-border*2,h-border*2,radius);
+    ctx.strokeStyle="rgba(16,13,10,"+soft[i][1]+")";
+    ctx.lineWidth=soft[i][0];
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+var bwCache=(typeof WeakMap!=="undefined")?new WeakMap():null;
 function drawCover(ctx,img,x,y,w,h,seed){
   var ir=img.naturalWidth/img.naturalHeight, r=w/h, sw,sh,sx,sy;
   if(ir>r){sh=img.naturalHeight;sw=sh*r;sx=(img.naturalWidth-sw)/2;sy=0;}
@@ -1319,22 +1364,41 @@ function drawCover(ctx,img,x,y,w,h,seed){
      on the destination never grayscales the frame around the photo */
   var scale=1;
   if(ctx.getTransform){ var tr=ctx.getTransform(); if(tr&&tr.a) scale=Math.abs(tr.a); }
-  var off=document.createElement("canvas");
-  off.width=Math.max(1,Math.round(w*scale));
-  off.height=Math.max(1,Math.round(h*scale));
-  off.getContext("2d").drawImage(img,sx,sy,sw,sh,0,0,off.width,off.height);
-  try{
-    filmBWCanvas(off,w,h,seed||0);
-    ctx.drawImage(off,x,y,w,h);
-  }catch(e){
-    if(typeof ctx.filter==="string"){
-      ctx.filter="grayscale(1) contrast(1.12) brightness(1.03)";
-      ctx.drawImage(img,sx,sy,sw,sh,x,y,w,h);
-      ctx.filter="none";
-    }else{
-      ctx.drawImage(off,x,y,w,h);
+  var offW=Math.max(1,Math.round(w*scale)), offH=Math.max(1,Math.round(h*scale));
+  var cacheKey=offW+"x"+offH+"s"+(seed||0), perImg=null, off=null;
+  if(bwCache){
+    perImg=bwCache.get(img);
+    if(perImg&&perImg[cacheKey]) off=perImg[cacheKey];
+  }
+  if(!off){
+    off=document.createElement("canvas");
+    off.width=offW; off.height=offH;
+    var offCtx=off.getContext("2d");
+    offCtx.drawImage(img,sx,sy,sw,sh,0,0,offW,offH);
+    try{
+      /* faint blurred overlay for the soft, glowing skin of the reference */
+      if(typeof offCtx.filter==="string"){
+        offCtx.filter="blur("+Math.max(1,scale*1.1).toFixed(1)+"px)";
+        offCtx.globalAlpha=0.22;
+        offCtx.drawImage(img,sx,sy,sw,sh,0,0,offW,offH);
+        offCtx.globalAlpha=1; offCtx.filter="none";
+      }
+      filmBWCanvas(off,w,h,seed||0);
+      if(bwCache){ if(!perImg){perImg={};bwCache.set(img,perImg);} perImg[cacheKey]=off; }
+    }catch(e){
+      off=null;
     }
   }
+  if(off){
+    ctx.drawImage(off,x,y,w,h);
+  }else if(typeof ctx.filter==="string"){
+    ctx.filter="grayscale(1) sepia(0.34) contrast(1.07) brightness(1.02)";
+    ctx.drawImage(img,sx,sy,sw,sh,x,y,w,h);
+    ctx.filter="none";
+  }else{
+    ctx.drawImage(img,sx,sy,sw,sh,x,y,w,h);
+  }
+  drawFilmEdge(ctx,x,y,w,h);
 }
 function dateLabel(){
   var v=els.dateInput.value;
@@ -1395,8 +1459,10 @@ function drawStrip(canvas,scale){
       ctx.fillText(String(i+1),W/2,y+photoH/2+11);
     }
     ctx.restore();
-    ctx.strokeStyle=t.photoBorder; ctx.lineWidth=3;
-    roundRect(ctx,x,y,photoW,photoH,10); ctx.stroke();
+    if(state.filter!=="bw"||!photos[i]){
+      ctx.strokeStyle=t.photoBorder; ctx.lineWidth=3;
+      roundRect(ctx,x,y,photoW,photoH,10); ctx.stroke();
+    }
   }
 
   var footY=headerH+4*photoH+3*gap+58;
@@ -1454,8 +1520,10 @@ function drawPolaroidGrid(canvas,scale,t){
       ctx.fillText(String(i+1),x+cellW/2,y+cellH/2+11);
     }
     ctx.restore();
-    ctx.strokeStyle=t.photoBorder; ctx.lineWidth=2;
-    roundRect(ctx,x,y,cellW,cellH,5); ctx.stroke();
+    if(state.filter!=="bw"||!photos[i]){
+      ctx.strokeStyle=t.photoBorder; ctx.lineWidth=2;
+      roundRect(ctx,x,y,cellW,cellH,5); ctx.stroke();
+    }
   }
 
   var footY=gridY+cellH*2+gap+62;
@@ -1474,6 +1542,9 @@ function drawPolaroidGrid(canvas,scale,t){
 }
 function roundRect(ctx,x,y,w,h,r){
   ctx.beginPath();
+  addRoundRectPath(ctx,x,y,w,h,r);
+}
+function addRoundRectPath(ctx,x,y,w,h,r){
   ctx.moveTo(x+r,y);
   ctx.arcTo(x+w,y,x+w,y+h,r);
   ctx.arcTo(x+w,y+h,x,y+h,r);
@@ -1597,8 +1668,10 @@ function drawGifFrame(photo,index){
   roundRect(ctx,padX,photoY,photoW,photoH,10); ctx.clip();
   drawCover(ctx,photo.img,padX,photoY,photoW,photoH,index+1);
   ctx.restore();
-  ctx.strokeStyle=t.photoBorder; ctx.lineWidth=3;
-  roundRect(ctx,padX,photoY,photoW,photoH,10); ctx.stroke();
+  if(state.filter!=="bw"){
+    ctx.strokeStyle=t.photoBorder; ctx.lineWidth=3;
+    roundRect(ctx,padX,photoY,photoW,photoH,10); ctx.stroke();
+  }
   var phrase=(els.phrase.value||"").trim()||"오늘도, 그리고 여전히";
   ctx.fillStyle=t.ink;
   ctx.font="600 26px 'Noto Serif KR',serif";
@@ -1636,8 +1709,10 @@ function drawGifPolaroid(photo,index,t){
   roundRect(ctx,padX,photoY,photoW,photoH,4); ctx.clip();
   drawCover(ctx,photo.img,padX,photoY,photoW,photoH,index+1);
   ctx.restore();
-  ctx.strokeStyle=t.photoBorder; ctx.lineWidth=2;
-  roundRect(ctx,padX,photoY,photoW,photoH,4); ctx.stroke();
+  if(state.filter!=="bw"){
+    ctx.strokeStyle=t.photoBorder; ctx.lineWidth=2;
+    roundRect(ctx,padX,photoY,photoW,photoH,4); ctx.stroke();
+  }
   ctx.textAlign="center";
   var phrase=(els.phrase.value||"").trim()||"오늘도, 그리고 여전히";
   ctx.fillStyle=t.ink;
