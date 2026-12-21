@@ -1,0 +1,38 @@
+{
+  "background_color": "#f4efe3",
+  "categories": [
+    "photo",
+    "entertainment"
+  ],
+  "description": "별것 아닌 순간이 별것이 되는 우리만의 네컷. 8장 찍고 가장 좋은 4장만 골라 폴라로이드 프레임으로 간직해요.",
+  "dir": "ltr",
+  "display": "standalone",
+  "icons": [
+    {
+      "src": "icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ],
+  "id": "./index.html",
+  "lang": "ko",
+  "name": "여전히, 당신 — 우리만의 네컷",
+  "orientation": "any",
+  "scope": "./",
+  "short_name": "여전히, 당신",
+  "start_url": "./index.html",
+  "theme_color": "#123128"
+}
