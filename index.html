@@ -187,7 +187,7 @@
   footer{text-align:center;color:#7c8672;font-size:13px;margin-top:28px;line-height:1.7}
   footer b{color:var(--ink);letter-spacing:.04em}
   /* filter applies only to the chosen photos in the decorate step, never to shooting/picking */
-  body[data-filter="bw"] .order-item img{filter:grayscale(1) sepia(.34) contrast(1.07) brightness(1.02);border:3px solid #14100d;border-radius:10px}
+  body[data-filter="bw"] .order-item img{filter:grayscale(1) sepia(.28) contrast(1.30) brightness(1.03);border:3px solid #14100d;border-radius:10px}
   .filter-box{border:1.5px solid var(--gold);background:linear-gradient(160deg,#fffaf0,#f7ecd2);
     border-radius:16px;padding:16px;margin-bottom:20px}
   .filter-box>span{display:block;font-size:15.5px;font-weight:900;margin-bottom:5px}
@@ -406,7 +406,7 @@
         <div class="filter-box">
           <span id="labelFilter">필터 · 고른 사진에 적용</span>
           <p class="filter-desc">찍을 때는 컬러 그대로예요. 고른 4장 전체에 여기서 필터를 입혀요.
-          흑백은 따뜻한 세피아 톤에 필름 그레인과 검은 테두리가 입혀져요. 원본 사진은 그대로라 언제든 컬러로 되돌릴 수 있어요.</p>
+          흑백은 검은 옷과 머리가 깊고 진하게 가라앉고 피부가 크림빛으로 뜨는 찐득한 콘트라스트에, 따뜻한 세피아 기운과 필름 그레인, 검은 테두리가 입혀져요. 원본 사진은 그대로라 언제든 컬러로 되돌릴 수 있어요.</p>
           <div class="filter-seg" id="filterChips" role="group" aria-labelledby="labelFilter">
             <button type="button" data-value="color" aria-pressed="true"><span class="sw" style="background:linear-gradient(90deg,#b23a42,#c9a45c 35%,#2c5a44 70%,#35586e)"></span>컬러<small>원래 색 그대로</small></button>
             <button type="button" data-value="bw" aria-pressed="false"><span class="sw" style="background:linear-gradient(90deg,#171310,#6f6257 45%,#e9e2d4)"></span>흑백<small>세피아 필름 · 그레인과 검은 테두리</small></button>
@@ -1298,15 +1298,24 @@ function selectedPhotos(){
     return state.photos.filter(function(p){return p.id===id;})[0];
   }).filter(Boolean);
 }
-/* Warm sepia film black-and-white, matched to the reference photobooth
-   prints: cream highlights, warm brown-grey midtones, deep warm blacks,
-   strong fine grain, soft vignette and a black film edge with rounded
-   inner corners on each photo. Applied at render time to the chosen
-   photos only, so preview / PNG / hi-res PNG / GIF all match and the
-   originals stay in color. */
+/* Film black-and-white matched to the reference photobooth prints.
+   The sepia tint alone is not the look: measured on the references,
+   ~40% of pixels sit in a dense warm-black mass (RGB ~31,26,22),
+   dark midtones are almost empty, skin glows at ~205,200,194 and
+   highlights roll off into a cream ceiling near 235, never white.
+   So the tone curve does the work first -- a strong S-curve with a
+   crushed, heavy toe (black clothes and hair sink deep while keeping
+   a little separation), a steep midtone slope (~1.8x, skin pops away
+   from the blacks) and a soft shoulder compressing highlights into
+   cream -- and the warm tint rides on top, strongest in the midtones
+   and nearly neutral in the cream. Strong fine grain, vignette and a
+   black film edge with rounded inner corners finish it. Applied at
+   render time to the chosen photos only, so preview / PNG / hi-res
+   PNG / GIF all match and the originals stay in color. */
 var BW_LUT=(function(){
-  var stops=[[0,14,11,9],[0.12,32,27,23],[0.30,82,72,63],[0.50,134,122,112],
-             [0.70,184,174,164],[0.85,214,211,205],[1,241,235,226]];
+  var stops=[[0,12,9,7],[0.08,26,21,18],[0.16,46,39,33],[0.28,76,67,59],
+             [0.42,114,103,94],[0.55,150,139,130],[0.68,185,176,167],
+             [0.80,212,206,199],[0.88,229,226,221],[1,244,241,236]];
   var lut=[],i,j;
   for(i=0;i<256;i++){
     var t=i/255;
@@ -1316,6 +1325,35 @@ var BW_LUT=(function(){
     lut.push([Math.round(a[1]+(b[1]-a[1])*f),
               Math.round(a[2]+(b[2]-a[2])*f),
               Math.round(a[3]+(b[3]-a[3])*f)]);
+  }
+  return lut;
+})();
+/* The S-curve itself: input luminance -> output tone, as control
+   points joined by a monotone cubic (Fritsch-Carlson) so the slope
+   changes smoothly with no banding steps. Toe slope ~0.5 crushes
+   shadows into dense black, midtone slope ~1.8 separates skin from
+   hair and clothes, shoulder slope ~0.35 rolls highlights to cream. */
+var BW_CURVE=(function(){
+  var pts=[[0,0.038],[0.05,0.052],[0.10,0.072],[0.15,0.098],[0.20,0.132],
+           [0.25,0.182],[0.30,0.252],[0.35,0.338],[0.40,0.428],[0.45,0.518],
+           [0.50,0.600],[0.55,0.672],[0.60,0.732],[0.65,0.782],[0.70,0.822],
+           [0.75,0.852],[0.80,0.878],[0.85,0.898],[0.90,0.914],[1,0.936]];
+  var n=pts.length,dx=[],m=[],d=[],i,j;
+  for(i=0;i<n-1;i++){dx.push(pts[i+1][0]-pts[i][0]);
+                     m.push((pts[i+1][1]-pts[i][1])/dx[i]);}
+  d[0]=m[0]; d[n-1]=m[n-2];
+  for(i=1;i<n-1;i++){
+    if(m[i-1]*m[i]<=0){d[i]=0;}
+    else{var w1=2*dx[i]+dx[i-1],w2=dx[i]+2*dx[i-1];
+         d[i]=(w1+w2)/(w1/m[i-1]+w2/m[i]);}
+  }
+  var lut=[];
+  for(i=0;i<256;i++){
+    var x=i/255;
+    for(j=0;j<n-2&&x>pts[j+1][0];j++);
+    var h=dx[j],t=(x-pts[j][0])/h,t2=t*t,t3=t2*t;
+    lut.push((2*t3-3*t2+1)*pts[j][1]+(t3-2*t2+t)*h*d[j]
+            +(-2*t3+3*t2)*pts[j+1][1]+(t3-t2)*h*d[j+1]);
   }
   return lut;
 })();
@@ -1334,20 +1372,17 @@ function filmBWCanvas(source,logicalW,logicalH,seed){
     var gy1=Math.floor(ly/1.05), gy2=Math.floor(ly/0.55);
     for(var px=0;px<w;px++){
       var i=(py*w+px)*4;
-      /* skin-friendly luminance, slight exposure lift */
-      var lum=(0.34*d[i]+0.52*d[i+1]+0.14*d[i+2])/255;
-      lum=Math.min(1,lum*1.06+0.015);
-      var smooth=lum*lum*(3-2*lum);
-      var tone=lum*0.55+smooth*0.45;          /* contrast with soft rolloff */
-      tone=0.045+tone*0.90;                   /* deep warm blacks, lifted mids */
-      if(tone>0.78) tone=0.78+(tone-0.78)*0.72; /* highlights roll off to cream */
+      /* skin-friendly luminance; no exposure lift -- lifting here is
+         what washed the blacks out to grey */
+      var lum=(0.35*d[i]+0.51*d[i+1]+0.14*d[i+2])/255;
+      var tone=BW_CURVE[Math.round(lum*255)]; /* crushed toe, steep mids, cream shoulder */
       var nx=(px/(w-1||1))*2-1;
-      var edge=Math.max(0,(nx*nx+ny*ny-0.5)/1.5);
-      tone*=1-0.30*Math.pow(edge,1.4);        /* vignette into the black edge */
+      var edge=Math.max(0,(nx*nx+ny*ny-0.35)/1.65);
+      tone*=1-0.38*Math.pow(edge,1.25);       /* vignette sinking into the black edge */
       var lx=(px/w)*logicalW;
       var grain=bwHash(Math.floor(lx/1.05),gy1,seed)*0.13
                +bwHash(Math.floor(lx/0.55),gy2,seed+9)*0.06;
-      var weight=0.45+0.75*Math.sqrt(Math.max(0,tone*(1-tone)));
+      var weight=0.38+0.85*Math.sqrt(Math.max(0,tone*(1-tone)));
       tone+=grain*weight;                     /* strong film grain, two scales */
       var idx=Math.round(tone*255);
       idx=idx<0?0:(idx>255?255:idx);
@@ -1405,7 +1440,7 @@ function drawCover(ctx,img,x,y,w,h,seed){
       /* faint blurred overlay for the soft, glowing skin of the reference */
       if(typeof offCtx.filter==="string"){
         offCtx.filter="blur("+Math.max(1,scale*1.1).toFixed(1)+"px)";
-        offCtx.globalAlpha=0.22;
+        offCtx.globalAlpha=0.14;
         offCtx.drawImage(img,sx,sy,sw,sh,0,0,offW,offH);
         offCtx.globalAlpha=1; offCtx.filter="none";
       }
@@ -1418,7 +1453,7 @@ function drawCover(ctx,img,x,y,w,h,seed){
   if(off){
     ctx.drawImage(off,x,y,w,h);
   }else if(typeof ctx.filter==="string"){
-    ctx.filter="grayscale(1) sepia(0.34) contrast(1.07) brightness(1.02)";
+    ctx.filter="grayscale(1) sepia(0.28) contrast(1.30) brightness(1.03)";
     ctx.drawImage(img,sx,sy,sw,sh,x,y,w,h);
     ctx.filter="none";
   }else{
